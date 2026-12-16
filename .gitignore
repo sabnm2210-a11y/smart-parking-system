@@ -1,0 +1,24 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+backend/target/
+backend/.mvn/wrapper/maven-wrapper.jar
+
+# Local Environment & Secrets (NEVER commit passwords)
+.env
+.env.*
+!.env.example
+backend/src/main/resources/application-local.properties
+backend/src/main/resources/application-local.yml
+
+# Logs, Editor Backup & OS/IDE Files
+*.log
+*~
+*.un~
+*.swp
+*.swo
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
