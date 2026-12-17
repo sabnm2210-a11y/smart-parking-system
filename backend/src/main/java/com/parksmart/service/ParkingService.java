@@ -4,11 +4,13 @@ import com.parksmart.dto.AllocateParkingRequest;
 import com.parksmart.dto.AllocationResponse;
 import com.parksmart.dto.ParkingRecordResponse;
 import com.parksmart.dto.ParkingStatisticsResponse;
+import com.parksmart.dto.UserBookingRequest;
 import com.parksmart.entity.AvailabilityStatus;
 import com.parksmart.entity.ParkingRecord;
 import com.parksmart.entity.ParkingSlot;
 import com.parksmart.entity.ParkingStatus;
 import com.parksmart.entity.SlotType;
+import com.parksmart.entity.User;
 import com.parksmart.entity.Vehicle;
 import com.parksmart.entity.VehicleType;
 import com.parksmart.repository.ParkingRecordRepository;
@@ -49,7 +51,38 @@ public class ParkingService {
      */
     @Transactional
     public synchronized AllocationResponse allocateSlot(AllocateParkingRequest request) {
-        String cleanNumber = normalizeVehicleNumber(request.getVehicleNumber());
+        return allocateInternal(
+                request.getVehicleNumber(),
+                request.getVehicleType(),
+                request.getOwnerName(),
+                null,
+                null
+        );
+    }
+
+    @Transactional
+    public synchronized AllocationResponse bookSlotForUser(User user, UserBookingRequest request) {
+        String ownerName = (request.getOwnerName() != null && !request.getOwnerName().isBlank())
+                ? request.getOwnerName()
+                : user.getName();
+
+        return allocateInternal(
+                request.getVehicleNumber(),
+                request.getVehicleType(),
+                ownerName,
+                request.getSlotId(),
+                user
+        );
+    }
+
+    private AllocationResponse allocateInternal(
+            String rawVehicleNumber,
+            String rawVehicleType,
+            String rawOwnerName,
+            Long requestedSlotId,
+            User bookingUser
+    ) {
+        String cleanNumber = normalizeVehicleNumber(rawVehicleNumber);
         if (cleanNumber.length() < 4) {
             throw new ParkingException(
                     HttpStatus.BAD_REQUEST,
@@ -57,8 +90,8 @@ public class ParkingService {
             );
         }
 
-        VehicleType vehicleType = parseVehicleType(request.getVehicleType());
-        String cleanOwner = request.getOwnerName() != null ? request.getOwnerName().trim() : "";
+        VehicleType vehicleType = parseVehicleType(rawVehicleType);
+        String cleanOwner = rawOwnerName != null ? rawOwnerName.trim() : "";
 
         Optional<ParkingRecord> existingActive = parkingRecordRepository
                 .findFirstByVehicleVehicleNumberIgnoreCaseAndParkingStatus(cleanNumber, ParkingStatus.ACTIVE);
@@ -74,21 +107,44 @@ public class ParkingService {
                 ? List.of(SlotType.ANY, SlotType.CAR)
                 : List.of(SlotType.ANY, SlotType.BIKE);
 
-        List<ParkingSlot> suitableAvailableSlots = parkingSlotRepository.findAvailableSuitableSlotsForUpdate(
-                AvailabilityStatus.AVAILABLE,
-                allowedSlotTypes
-        );
+        ParkingSlot chosenSlot;
+        if (requestedSlotId != null) {
+            chosenSlot = parkingSlotRepository.findByIdForUpdate(requestedSlotId)
+                    .orElseThrow(() -> new ParkingException(
+                            HttpStatus.NOT_FOUND,
+                            "Selected parking slot was not found."
+                    ));
+            if (chosenSlot.getAvailabilityStatus() != AvailabilityStatus.AVAILABLE) {
+                throw new ParkingException(
+                        HttpStatus.CONFLICT,
+                        "Slot " + chosenSlot.getSlotNumber() + " is already occupied. Please choose another slot."
+                );
+            }
+            if (!allowedSlotTypes.contains(chosenSlot.getSlotType())) {
+                throw new ParkingException(
+                        HttpStatus.BAD_REQUEST,
+                        "Slot " + chosenSlot.getSlotNumber() + " is restricted to "
+                                + chosenSlot.getSlotType().name() + " vehicles."
+                );
+            }
+        } else {
+            List<ParkingSlot> suitableAvailableSlots = parkingSlotRepository.findAvailableSuitableSlotsForUpdate(
+                    AvailabilityStatus.AVAILABLE,
+                    allowedSlotTypes
+            );
 
-        if (suitableAvailableSlots.isEmpty()) {
-            long totalAvailable = parkingSlotRepository.countByAvailabilityStatus(AvailabilityStatus.AVAILABLE);
-            String message = totalAvailable == 0
-                    ? "Parking Full: All parking slots are currently occupied. No slot available."
-                    : "No available parking slot suitable for " + formatVehicleType(vehicleType) + ".";
-            throw new ParkingException(HttpStatus.CONFLICT, message);
+            if (suitableAvailableSlots.isEmpty()) {
+                long totalAvailable = parkingSlotRepository.countByAvailabilityStatus(AvailabilityStatus.AVAILABLE);
+                String message = totalAvailable == 0
+                        ? "Parking Full: All parking slots are currently occupied. No slot available."
+                        : "No available parking slot suitable for " + formatVehicleType(vehicleType) + ".";
+                throw new ParkingException(HttpStatus.CONFLICT, message);
+            }
+
+            // First Fit: pick the lowest blockOrder available & suitable slot
+            chosenSlot = suitableAvailableSlots.get(0);
         }
 
-        // First Fit: pick the lowest blockOrder available & suitable slot
-        ParkingSlot chosenSlot = suitableAvailableSlots.get(0);
         int blocksChecked = countBlocksChecked(chosenSlot.getId());
 
         chosenSlot.setAvailabilityStatus(AvailabilityStatus.OCCUPIED);
@@ -107,6 +163,7 @@ public class ParkingService {
 
         LocalDateTime now = LocalDateTime.now();
         ParkingRecord record = new ParkingRecord(vehicle, chosenSlot, now, ParkingStatus.ACTIVE);
+        record.setUser(bookingUser);
         record = parkingRecordRepository.save(record);
 
         AllocationResponse response = new AllocationResponse();
@@ -121,7 +178,8 @@ public class ParkingService {
         response.setOwnerName(vehicle.getOwnerName());
         response.setEntryTime(record.getEntryTime());
         response.setParkingStatus(record.getParkingStatus().name());
-        response.setMessage("Slot " + chosenSlot.getSlotNumber() + " allocated via First Fit.");
+        response.setMessage("Slot " + chosenSlot.getSlotNumber()
+                + (requestedSlotId != null ? " booked successfully." : " allocated via First Fit."));
         return response;
     }
 
@@ -133,10 +191,10 @@ public class ParkingService {
                         "Parking record with ID " + recordId + " was not found."
                 ));
 
-        if (record.getParkingStatus() == ParkingStatus.COMPLETED) {
+        if (record.getParkingStatus() != ParkingStatus.ACTIVE) {
             throw new ParkingException(
                     HttpStatus.CONFLICT,
-                    "Parking record " + recordId + " has already been released."
+                    "Parking record " + recordId + " is no longer active."
             );
         }
 
@@ -152,9 +210,51 @@ public class ParkingService {
         return toRecordResponse(savedRecord);
     }
 
+    @Transactional
+    public ParkingRecordResponse cancelUserBooking(Long userId, Long recordId) {
+        ParkingRecord record = parkingRecordRepository.findById(recordId)
+                .orElseThrow(() -> new ParkingException(
+                        HttpStatus.NOT_FOUND,
+                        "Booking with ID " + recordId + " was not found."
+                ));
+
+        if (record.getUser() == null || !record.getUser().getId().equals(userId)) {
+            throw new ParkingException(
+                    HttpStatus.FORBIDDEN,
+                    "Access denied. You can only cancel your own bookings."
+            );
+        }
+
+        if (record.getParkingStatus() != ParkingStatus.ACTIVE) {
+            throw new ParkingException(
+                    HttpStatus.CONFLICT,
+                    "Only active bookings can be cancelled."
+            );
+        }
+
+        record.setExitTime(LocalDateTime.now());
+        record.setParkingStatus(ParkingStatus.CANCELLED);
+
+        ParkingSlot slot = record.getParkingSlot();
+        slot.setAvailabilityStatus(AvailabilityStatus.AVAILABLE);
+
+        parkingSlotRepository.save(slot);
+        ParkingRecord savedRecord = parkingRecordRepository.save(record);
+
+        return toRecordResponse(savedRecord);
+    }
+
     @Transactional(readOnly = true)
     public List<ParkingRecordResponse> getHistory() {
         return parkingRecordRepository.findAllByOrderByEntryTimeDesc()
+                .stream()
+                .map(this::toRecordResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ParkingRecordResponse> getUserBookings(Long userId) {
+        return parkingRecordRepository.findByUserIdOrderByEntryTimeDesc(userId)
                 .stream()
                 .map(this::toRecordResponse)
                 .toList();
@@ -232,7 +332,17 @@ public class ParkingService {
         dto.setOwnerName(record.getVehicle().getOwnerName());
         dto.setEntryTime(record.getEntryTime());
         dto.setExitTime(record.getExitTime());
-        dto.setParkingStatus(record.getParkingStatus() == ParkingStatus.ACTIVE ? "Active" : "Completed");
+        dto.setParkingStatus(formatParkingStatus(record.getParkingStatus()));
+        if (record.getUser() != null) {
+            dto.setUserId(record.getUser().getId());
+            dto.setUserEmail(record.getUser().getEmail());
+        }
         return dto;
+    }
+
+    private String formatParkingStatus(ParkingStatus status) {
+        if (status == ParkingStatus.ACTIVE) return "Active";
+        if (status == ParkingStatus.CANCELLED) return "Cancelled";
+        return "Completed";
     }
 }

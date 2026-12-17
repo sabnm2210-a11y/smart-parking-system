@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   Info,
   PlusCircle,
+  LogOut,
+  ShieldCheck,
 } from 'lucide-react';
 import { formatDateTime } from '../utils/parkingAlgorithm';
 
@@ -30,6 +32,10 @@ const TAB_TITLES = {
     title: 'Parking Activity History',
     subtitle: 'Complete audit log of active parked vehicles and completed exits',
   },
+  users: {
+    title: 'Registered Users Management',
+    subtitle: 'Monitor registered drivers, booking activity, and account access',
+  },
 };
 
 export default function TopBar({
@@ -41,6 +47,8 @@ export default function TopBar({
   onClearNotifications,
   onOpenMobileMenu,
   onQuickNavigateEntry,
+  admin,
+  onLogout,
 }) {
   const [notifOpen, setNotifOpen] = useState(false);
   const popoverRef = useRef(null);
@@ -178,6 +186,25 @@ export default function TopBar({
             </div>
           )}
         </div>
+
+        {admin && (
+          <div className="admin-session-controls">
+            <div className="admin-user-pill" title={admin.email}>
+              <ShieldCheck size={14} className="admin-user-icon" />
+              <span className="admin-user-name">{admin.name}</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-outline-danger btn-sm logout-btn"
+              onClick={onLogout}
+              aria-label="Logout"
+              title="Sign out of Admin session"
+            >
+              <LogOut size={15} />
+              <span>Logout</span>
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

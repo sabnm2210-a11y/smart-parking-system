@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Car, Bike, Download, LogOut } from 'lucide-react';
 import { formatDateTime } from '../utils/parkingAlgorithm';
 
-const STATUS_TABS = ['All', 'Active', 'Completed'];
+const STATUS_TABS = ['All', 'Active', 'Completed', 'Cancelled'];
 
 export default function ParkingHistory({
   history,
@@ -143,7 +143,11 @@ export default function ParkingHistory({
                     <td>
                       <span
                         className={`status-badge ${
-                          isActive ? 'status-badge--active' : 'status-badge--completed'
+                          isActive
+                            ? 'status-badge--active'
+                            : record.status === 'Cancelled'
+                            ? 'status-badge--cancelled'
+                            : 'status-badge--completed'
                         }`}
                       >
                         {record.status}

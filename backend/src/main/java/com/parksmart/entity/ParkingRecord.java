@@ -31,6 +31,10 @@ public class ParkingRecord {
     @JoinColumn(name = "parking_slot_id", nullable = false)
     private ParkingSlot parkingSlot;
 
+    @ManyToOne(fetch = FetchType.EAGER, optional = true)
+    @JoinColumn(name = "user_id", nullable = true)
+    private User user;
+
     @Column(name = "entry_time", nullable = false)
     private LocalDateTime entryTime;
 
@@ -97,5 +101,13 @@ public class ParkingRecord {
 
     public void setParkingStatus(ParkingStatus parkingStatus) {
         this.parkingStatus = parkingStatus;
+    }
+
+    public User getUser() {
+        return user;
+    }
+
+    public void setUser(User user) {
+        this.user = user;
     }
 }

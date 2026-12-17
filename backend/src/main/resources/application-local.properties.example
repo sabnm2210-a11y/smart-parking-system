@@ -2,4 +2,4 @@
 # and enter your local MySQL username and password.
 # NEVER commit application-local.properties to Git.
 spring.datasource.username=root
-spring.datasource.password=Saniya@2005
+spring.datasource.password=YOUR_MYSQL_PASSWORD

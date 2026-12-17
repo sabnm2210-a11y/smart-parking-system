@@ -86,6 +86,59 @@ public class ParkingSlotService {
         return toResponse(saved, null);
     }
 
+    @Transactional
+    public ParkingSlotResponse updateSlot(Long slotId, CreateParkingSlotRequest request) {
+        ParkingSlot slot = parkingSlotRepository.findById(slotId)
+                .orElseThrow(() -> new ParkingException(
+                        HttpStatus.NOT_FOUND,
+                        "Parking slot with ID " + slotId + " was not found."
+                ));
+
+        String cleanSlotNumber = request.getSlotNumber().trim().toUpperCase();
+        if (!slot.getSlotNumber().equalsIgnoreCase(cleanSlotNumber)
+                && parkingSlotRepository.existsBySlotNumberIgnoreCase(cleanSlotNumber)) {
+            throw new ParkingException(
+                    HttpStatus.CONFLICT,
+                    "Parking slot '" + cleanSlotNumber + "' already exists."
+            );
+        }
+
+        slot.setSlotNumber(cleanSlotNumber);
+        slot.setZone(resolveZone(request.getZone(), cleanSlotNumber));
+        slot.setSlotType(parseSlotType(request.getSlotType()));
+
+        ParkingSlot saved = parkingSlotRepository.save(slot);
+        ParkingRecord activeRecord = saved.getAvailabilityStatus() == AvailabilityStatus.OCCUPIED
+                ? parkingRecordRepository.findFirstByParkingSlotIdAndParkingStatus(saved.getId(), ParkingStatus.ACTIVE).orElse(null)
+                : null;
+        return toResponse(saved, activeRecord);
+    }
+
+    @Transactional
+    public void deleteSlot(Long slotId) {
+        ParkingSlot slot = parkingSlotRepository.findById(slotId)
+                .orElseThrow(() -> new ParkingException(
+                        HttpStatus.NOT_FOUND,
+                        "Parking slot with ID " + slotId + " was not found."
+                ));
+
+        if (slot.getAvailabilityStatus() == AvailabilityStatus.OCCUPIED) {
+            throw new ParkingException(
+                    HttpStatus.CONFLICT,
+                    "Cannot delete slot " + slot.getSlotNumber() + " while a vehicle is currently parked there."
+            );
+        }
+
+        if (parkingRecordRepository.existsByParkingSlotId(slotId)) {
+            throw new ParkingException(
+                    HttpStatus.CONFLICT,
+                    "Cannot delete slot " + slot.getSlotNumber() + " because it is referenced by existing parking history records."
+            );
+        }
+
+        parkingSlotRepository.delete(slot);
+    }
+
     private SlotType parseSlotType(String rawType) {
         if (rawType == null || rawType.isBlank()) {
             return SlotType.ANY;

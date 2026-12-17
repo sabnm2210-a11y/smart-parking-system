@@ -15,6 +15,12 @@ public interface ParkingRecordRepository extends JpaRepository<ParkingRecord, Lo
 
     List<ParkingRecord> findByParkingStatusOrderByEntryTimeDesc(ParkingStatus parkingStatus);
 
+    List<ParkingRecord> findByUserIdOrderByEntryTimeDesc(Long userId);
+
+    long countByUserId(Long userId);
+
+    long countByUserIdAndParkingStatus(Long userId, ParkingStatus parkingStatus);
+
     Optional<ParkingRecord> findFirstByVehicleVehicleNumberIgnoreCaseAndParkingStatus(
             String vehicleNumber,
             ParkingStatus parkingStatus
@@ -26,4 +32,6 @@ public interface ParkingRecordRepository extends JpaRepository<ParkingRecord, Lo
     );
 
     long countByParkingStatus(ParkingStatus parkingStatus);
+
+    boolean existsByParkingSlotId(Long slotId);
 }

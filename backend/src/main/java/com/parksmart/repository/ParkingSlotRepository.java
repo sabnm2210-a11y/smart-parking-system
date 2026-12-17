@@ -29,6 +29,10 @@ public interface ParkingSlotRepository extends JpaRepository<ParkingSlot, Long> 
     @Query("SELECT COALESCE(MAX(s.blockOrder), 0) FROM ParkingSlot s")
     Integer findMaxBlockOrder();
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM ParkingSlot s WHERE s.id = :slotId")
+    Optional<ParkingSlot> findByIdForUpdate(@Param("slotId") Long slotId);
+
     /**
      * Finds available slots suitable for the vehicle in strict First-Fit order (blockOrder ASC),
      * acquiring a pessimistic write lock so two concurrent vehicles cannot claim the same slot.

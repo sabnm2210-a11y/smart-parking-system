@@ -8,6 +8,7 @@ import com.parksmart.entity.ParkingRecord;
 import com.parksmart.entity.ParkingSlot;
 import com.parksmart.entity.ParkingStatus;
 import com.parksmart.entity.SlotType;
+import com.parksmart.entity.User;
 import com.parksmart.entity.Vehicle;
 import com.parksmart.entity.VehicleType;
 import com.parksmart.repository.ParkingRecordRepository;
@@ -121,5 +122,25 @@ class ParkingServiceTest {
         assertEquals("Completed", released.getParkingStatus());
         assertNotNull(released.getExitTime());
         assertEquals(AvailabilityStatus.AVAILABLE, slot.getAvailabilityStatus());
+    }
+
+    @Test
+    void cancelUserBookingRejectsAccessToAnotherUsersBooking() {
+        User owner = new User("Owner User", "owner@example.com", null, null, "hash");
+        owner.setId(10L);
+
+        ParkingSlot slot = new ParkingSlot("A-01", "Zone A", 1, SlotType.ANY, AvailabilityStatus.OCCUPIED);
+        slot.setId(1L);
+        Vehicle vehicle = new Vehicle("MH-12-AB-1234", VehicleType.CAR, "Owner User");
+        vehicle.setId(5L);
+        ParkingRecord record = new ParkingRecord(vehicle, slot, LocalDateTime.now().minusMinutes(5), ParkingStatus.ACTIVE);
+        record.setId(77L);
+        record.setUser(owner);
+
+        when(parkingRecordRepository.findById(77L)).thenReturn(Optional.of(record));
+
+        ParkingException ex = assertThrows(ParkingException.class, () -> parkingService.cancelUserBooking(99L, 77L));
+        assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, ex.getStatus());
+        assertEquals("Access denied. You can only cancel your own bookings.", ex.getMessage());
     }
 }

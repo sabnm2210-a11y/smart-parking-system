@@ -8,14 +8,51 @@ function resolveApiBaseUrl() {
 }
 
 const API_BASE_URL = resolveApiBaseUrl();
+const TOKEN_STORAGE_KEY = 'parksmart_auth_token';
+
+export const AUTH_UNAUTHORIZED_EVENT = 'parksmart:unauthorized';
+
+export function getAuthToken() {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (token) {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+export function clearAuthToken() {
+  setAuthToken(null);
+}
 
 async function requestJson(path, options = {}) {
+  const { skipUnauthorizedEvent = false, ...fetchOptions } = options;
+  const token = getAuthToken();
+
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(fetchOptions.headers || {}),
+  };
+
+  if (token && !headers.Authorization) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
-    ...options,
+    credentials: 'include',
+    ...fetchOptions,
+    headers,
   });
 
   const text = await response.text();
@@ -29,6 +66,10 @@ async function requestJson(path, options = {}) {
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !skipUnauthorizedEvent) {
+      clearAuthToken();
+      window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT));
+    }
     const errorMessage =
       data?.message || data?.error || `Request failed with status ${response.status}`;
     const error = new Error(errorMessage);
@@ -39,6 +80,98 @@ async function requestJson(path, options = {}) {
 
   return data;
 }
+
+export async function registerUser({ name, email, phone, vehicleNumber, password }) {
+  const data = await requestJson('/auth/register', {
+    method: 'POST',
+    skipUnauthorizedEvent: true,
+    body: JSON.stringify({
+      name,
+      email,
+      phone,
+      vehicleNumber,
+      password,
+    }),
+  });
+  if (data?.token) {
+    setAuthToken(data.token);
+  }
+  return data;
+}
+
+export async function loginAccount({ identifier, password, portal }) {
+  const data = await requestJson('/auth/login', {
+    method: 'POST',
+    skipUnauthorizedEvent: true,
+    body: JSON.stringify({
+      identifier,
+      password,
+      portal: portal || undefined,
+    }),
+  });
+  if (data?.token) {
+    setAuthToken(data.token);
+  }
+  return data;
+}
+
+export async function requestPasswordReset({ email }) {
+  return requestJson('/auth/forgot-password', {
+    method: 'POST',
+    skipUnauthorizedEvent: true,
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function resetUserPassword({ email, resetCode, newPassword }) {
+  return requestJson('/auth/reset-password', {
+    method: 'POST',
+    skipUnauthorizedEvent: true,
+    body: JSON.stringify({ email, resetCode, newPassword }),
+  });
+}
+
+export const loginAdmin = loginAccount;
+
+export async function fetchCurrentAccount() {
+  return requestJson('/auth/me', {
+    skipUnauthorizedEvent: true,
+  });
+}
+
+export const fetchCurrentAdmin = fetchCurrentAccount;
+
+export async function updateUserProfile({
+  name,
+  phone,
+  vehicleNumber,
+  currentPassword,
+  newPassword,
+}) {
+  return requestJson('/auth/profile', {
+    method: 'PUT',
+    body: JSON.stringify({
+      name,
+      phone,
+      vehicleNumber,
+      currentPassword: currentPassword || undefined,
+      newPassword: newPassword || undefined,
+    }),
+  });
+}
+
+export async function logoutAccount() {
+  try {
+    return await requestJson('/auth/logout', {
+      method: 'POST',
+      skipUnauthorizedEvent: true,
+    });
+  } finally {
+    clearAuthToken();
+  }
+}
+
+export const logoutAdmin = logoutAccount;
 
 export function mapSlotFromApi(slot) {
   return {
@@ -75,6 +208,8 @@ export function mapRecordFromApi(record) {
     entryTime: record.entryTime,
     exitTime: record.exitTime,
     status: record.parkingStatus,
+    userId: record.userId || null,
+    userEmail: record.userEmail || null,
   };
 }
 
@@ -98,6 +233,24 @@ export async function createParkingSlot({ slotNumber, zone, slotType }) {
     }),
   });
   return mapSlotFromApi(data);
+}
+
+export async function updateParkingSlot(slotId, { slotNumber, zone, slotType }) {
+  const data = await requestJson(`/parking-slots/${slotId}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      slotNumber,
+      zone: zone || undefined,
+      slotType: slotType || 'ANY',
+    }),
+  });
+  return mapSlotFromApi(data);
+}
+
+export async function deleteParkingSlot(slotId) {
+  return requestJson(`/parking-slots/${slotId}`, {
+    method: 'DELETE',
+  });
 }
 
 export async function allocateParkingSlot({ ownerName, vehicleNumber, vehicleType }) {
@@ -125,4 +278,40 @@ export async function fetchParkingHistory() {
 
 export async function fetchParkingStatistics() {
   return requestJson('/parking/statistics');
+}
+
+export async function fetchMyBookings() {
+  const data = await requestJson('/user/bookings');
+  return Array.isArray(data) ? data.map(mapRecordFromApi) : [];
+}
+
+export async function bookUserSlot({ slotId, vehicleNumber, vehicleType, ownerName }) {
+  return requestJson('/user/bookings', {
+    method: 'POST',
+    body: JSON.stringify({
+      slotId: slotId || null,
+      vehicleNumber,
+      vehicleType: vehicleType.toUpperCase(),
+      ownerName: ownerName || undefined,
+    }),
+  });
+}
+
+export async function cancelMyBooking(recordId) {
+  const data = await requestJson(`/user/bookings/${recordId}/cancel`, {
+    method: 'POST',
+  });
+  return mapRecordFromApi(data);
+}
+
+export async function fetchRegisteredUsers() {
+  const data = await requestJson('/admin/users');
+  return Array.isArray(data) ? data : [];
+}
+
+export async function toggleUserStatus(userId, enabled) {
+  return requestJson(`/admin/users/${userId}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled }),
+  });
 }

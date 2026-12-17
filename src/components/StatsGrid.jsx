@@ -7,7 +7,7 @@ import {
   PieChart,
 } from 'lucide-react';
 
-export default function StatsGrid({ stats, nextFitSlot }) {
+export default function StatsGrid({ stats, nextFitSlot, registeredUsersCount = null }) {
   const occupancyBarClass =
     stats.occupancyRate >= 90
       ? 'progress-fill--danger'
@@ -19,7 +19,7 @@ export default function StatsGrid({ stats, nextFitSlot }) {
     {
       label: 'Total Parking Slots',
       value: stats.totalSlots,
-      hint: 'Zones A, B & C (8 bays each)',
+      hint: 'Zones A, B & C bays',
       icon: LayoutGrid,
       tone: 'navy',
     },
@@ -40,13 +40,23 @@ export default function StatsGrid({ stats, nextFitSlot }) {
       tone: 'rose',
     },
     {
-      label: 'Total Vehicles',
+      label: 'Total Bookings',
       value: stats.totalVehiclesLogged,
       hint: `${stats.occupiedSlots} Active · ${stats.completedExits} Exited`,
       icon: Users,
       tone: 'indigo',
     },
   ];
+
+  if (typeof registeredUsersCount === 'number') {
+    cards.push({
+      label: 'Registered Users',
+      value: registeredUsersCount,
+      hint: 'Public driver accounts',
+      icon: Users,
+      tone: 'emerald',
+    });
+  }
 
   return (
     <section className="stats-grid" aria-label="Dashboard statistics">

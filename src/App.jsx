@@ -1,407 +1,361 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import Sidebar from './components/Sidebar';
-import TopBar from './components/TopBar';
-import StatsGrid from './components/StatsGrid';
-import ParkingMap from './components/ParkingMap';
-import VehicleEntryForm from './components/VehicleEntryForm';
-import VehicleExitPanel from './components/VehicleExitPanel';
-import ParkingHistory from './components/ParkingHistory';
-import ToastContainer from './components/ToastContainer';
-import AddSlotForm from './components/AddSlotForm';
+import React, { useState, useEffect, useCallback } from 'react';
+import { ParkingSquare } from 'lucide-react';
+import LoginPage from './components/LoginPage';
+import RegisterPage from './components/RegisterPage';
+import AdminLoginPage from './components/AdminLoginPage';
+import ForgotPasswordPage from './components/ForgotPasswordPage';
+import AccessDeniedPage from './components/AccessDeniedPage';
+import ParkingDashboard from './components/ParkingDashboard';
+import UserDashboard from './components/UserDashboard';
+import ProtectedRoute from './components/ProtectedRoute';
 import {
-  fetchAllSlots,
-  fetchParkingHistory,
-  fetchParkingStatistics,
-  allocateParkingSlot,
-  releaseParkingSlot,
-  createParkingSlot,
+  AUTH_UNAUTHORIZED_EVENT,
+  clearAuthToken,
+  fetchCurrentAccount,
+  getAuthToken,
+  loginAccount,
+  logoutAccount,
+  registerUser,
 } from './api/parkingApi';
-import {
-  findFirstFitSlot,
-  normalizeVehicleNumber,
-} from './utils/parkingAlgorithm';
 
-const DEFAULT_STATS = {
-  totalSlots: 0,
-  availableSlots: 0,
-  occupiedSlots: 0,
-  occupancyRate: 0,
-  carCount: 0,
-  bikeCount: 0,
-  totalVehiclesLogged: 0,
-  completedExits: 0,
+const ADMIN_TAB_TO_PATH = {
+  overview: '/dashboard',
+  map: '/map',
+  operations: '/operations',
+  history: '/history',
+  users: '/users',
 };
 
+const PATH_TO_ADMIN_TAB = {
+  '/dashboard': 'overview',
+  '/map': 'map',
+  '/operations': 'operations',
+  '/history': 'history',
+  '/users': 'users',
+};
+
+const USER_TAB_TO_PATH = {
+  book: '/user/dashboard',
+  bookings: '/user/bookings',
+  profile: '/user/profile',
+};
+
+const PATH_TO_USER_TAB = {
+  '/user/dashboard': 'book',
+  '/user/bookings': 'bookings',
+  '/user/profile': 'profile',
+};
+
+const PUBLIC_PATHS = ['/login', '/register', '/forgot-password', '/admin/login'];
+
+function normalizePath(path) {
+  if (!path || path === '/') return '/';
+  return path.replace(/\/+$/, '') || '/';
+}
+
+function getHomePathForRole(role) {
+  return role === 'ADMIN' ? '/dashboard' : '/user/dashboard';
+}
+
 export default function App() {
-  const [slots, setSlots] = useState([]);
-  const [history, setHistory] = useState([]);
-  const [stats, setStats] = useState(DEFAULT_STATS);
-  const [notifications, setNotifications] = useState([]);
+  const [pathname, setPathname] = useState(() => normalizePath(window.location.pathname));
+  const [account, setAccount] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [loginNotice, setLoginNotice] = useState('');
 
-  const [activeTab, setActiveTab] = useState('overview');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [toasts, setToasts] = useState([]);
-  const [resetVersion, setResetVersion] = useState(0);
-
-  const entrySectionRef = useRef(null);
-
-  const pushNotification = useCallback((type, title, message) => {
-    const id = `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const toast = { id, type, title, message };
-
-    setToasts((prev) => [...prev, toast]);
-    setNotifications((prev) => [
-      { id, type, title, message, timestamp: new Date().toISOString(), read: false },
-      ...prev.slice(0, 29),
-    ]);
-
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 4500);
-  }, []);
-
-  const refreshFromBackend = useCallback(async () => {
-    const [latestSlots, latestHistory, latestStats] = await Promise.all([
-      fetchAllSlots(),
-      fetchParkingHistory(),
-      fetchParkingStatistics(),
-    ]);
-    setSlots(latestSlots);
-    setHistory(latestHistory);
-    setStats(latestStats);
-    return { latestSlots, latestHistory, latestStats };
+  const navigate = useCallback((targetPath, { replace = false } = {}) => {
+    const cleanTarget = normalizePath(targetPath);
+    if (normalizePath(window.location.pathname) !== cleanTarget) {
+      if (replace) {
+        window.history.replaceState(null, '', cleanTarget);
+      } else {
+        window.history.pushState(null, '', cleanTarget);
+      }
+    }
+    setPathname(cleanTarget);
   }, []);
 
   useEffect(() => {
-    refreshFromBackend()
-      .then(({ latestSlots }) => {
-        const nextSlot = findFirstFitSlot(latestSlots);
-        setNotifications((prev) =>
-          prev.length > 0
-            ? prev
-            : [
-                {
-                  id: 'NOTIF-INIT',
-                  type: 'success',
-                  title: 'Connected to MySQL',
-                  message: nextSlot
-                    ? `${latestSlots.length} parking slots loaded. Next First-Fit slot: ${nextSlot.slot.id}.`
-                    : `${latestSlots.length} parking slots loaded. All slots are currently occupied.`,
-                  timestamp: new Date().toISOString(),
-                  read: false,
-                },
-              ]
-        );
+    const handlePopState = () => {
+      setPathname(normalizePath(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const token = getAuthToken();
+
+    if (!token) {
+      const current = normalizePath(window.location.pathname);
+      if (!PUBLIC_PATHS.includes(current)) {
+        navigate('/login', { replace: true });
+      }
+      setAuthLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    fetchCurrentAccount()
+      .then((currentAccount) => {
+        if (!active) return;
+        if (currentAccount && (currentAccount.role === 'ADMIN' || currentAccount.role === 'USER')) {
+          setAccount(currentAccount);
+        } else {
+          clearAuthToken();
+          setAccount(null);
+          navigate('/login', { replace: true });
+        }
       })
-      .catch((err) => {
-        pushNotification(
-          'error',
-          'Backend Unreachable',
-          err.message || 'Could not connect to backend server. Please check if the API service is running.'
-        );
+      .catch(() => {
+        if (!active) return;
+        clearAuthToken();
+        setAccount(null);
+        const current = normalizePath(window.location.pathname);
+        if (!PUBLIC_PATHS.includes(current)) {
+          navigate('/login', { replace: true });
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setAuthLoading(false);
+        }
       });
-  }, [refreshFromBackend, pushNotification]);
 
-  const nextFitSlot = useMemo(() => findFirstFitSlot(slots), [slots]);
+    return () => {
+      active = false;
+    };
+  }, [navigate]);
 
-  const dismissToast = (id) => {
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  };
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      clearAuthToken();
+      setAccount(null);
+      setLoginNotice('Your session has expired. Please sign in again.');
+      navigate('/login', { replace: true });
+    };
 
-  const handleAllocateVehicle = async (payload) => {
+    window.addEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
+    return () => window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
+  }, [navigate]);
+
+  const handleLogin = async ({ identifier, password, portal }) => {
     try {
-      const allocation = await allocateParkingSlot(payload);
-      await refreshFromBackend();
-
-      pushNotification(
-        'success',
-        `Slot ${allocation.slotNumber} Assigned`,
-        `${allocation.vehicleNumber} (${allocation.vehicleType}) allocated via First Fit.`
-      );
-
-      return {
-        ok: true,
-        allocatedSlot: {
-          id: allocation.slotNumber,
-          vehicle: {
-            vehicleNumber: allocation.vehicleNumber,
-            vehicleType: allocation.vehicleType,
-            ownerName: allocation.ownerName,
-          },
-        },
-        blocksChecked: allocation.blocksChecked,
-      };
-    } catch (err) {
-      const message = err.message || 'Could not allocate parking slot.';
-      const isFull = err.status === 409 && message.toLowerCase().includes('full');
-      pushNotification('error', isFull ? 'Parking Full' : 'Allocation Blocked', message);
-      return { ok: false, error: message, isFull };
-    }
-  };
-
-  const handleReleaseVehicle = async (vehicleNumberOrRecordId) => {
-    try {
-      let targetRecordId = null;
-
-      if (typeof vehicleNumberOrRecordId === 'number') {
-        targetRecordId = vehicleNumberOrRecordId;
-      } else {
-        const targetNumber = normalizeVehicleNumber(String(vehicleNumberOrRecordId || ''));
-        if (!targetNumber) {
-          const msg = 'Please enter or select a vehicle registration number to process exit.';
-          pushNotification('error', 'Exit Failed', msg);
-          return { ok: false, error: msg };
-        }
-
-        const matchedSlot = slots.find(
-          (slot) =>
-            slot.status === 'occupied' &&
-            slot.vehicle?.vehicleNumber?.toUpperCase() === targetNumber
-        );
-        const matchedRecord = history.find(
-          (rec) =>
-            rec.status === 'Active' &&
-            rec.vehicleNumber?.toUpperCase() === targetNumber
-        );
-
-        targetRecordId = matchedSlot?.activeRecordId || matchedRecord?.recordId || null;
-        if (!targetRecordId) {
-          const msg = `No active parked vehicle found with registration "${targetNumber}".`;
-          pushNotification('error', 'Exit Failed', msg);
-          return { ok: false, error: msg };
-        }
+      const authenticated = await loginAccount({ identifier, password, portal });
+      if (!authenticated || (authenticated.role !== 'ADMIN' && authenticated.role !== 'USER')) {
+        return { ok: false, error: 'Unsupported account role.' };
       }
-
-      const released = await releaseParkingSlot(targetRecordId);
-      await refreshFromBackend();
-
-      pushNotification(
-        'info',
-        `Slot ${released.slotId} Released`,
-        `${released.vehicleNumber} (${released.ownerName}) checked out.`
-      );
-
+      setAccount(authenticated);
+      setLoginNotice('');
+      navigate(getHomePathForRole(authenticated.role), { replace: true });
+      return { ok: true };
+    } catch (err) {
       return {
-        ok: true,
-        releasedSlotId: released.slotId,
-        exitingVehicle: {
-          vehicleNumber: released.vehicleNumber,
-          ownerName: released.ownerName,
-        },
+        ok: false,
+        error: err.message || 'Invalid credentials.',
       };
-    } catch (err) {
-      const message = err.message || 'Failed to release parking slot.';
-      pushNotification('error', 'Exit Failed', message);
-      return { ok: false, error: message };
     }
   };
 
-  const handleAddSlot = async (payload) => {
+  const handleRegister = async (payload) => {
     try {
-      const created = await createParkingSlot(payload);
-      await refreshFromBackend();
-      pushNotification(
-        'success',
-        `Slot ${created.id} Added`,
-        `${created.id} in ${created.zone} saved to MySQL.`
-      );
-      return { ok: true, slot: created };
+      const registered = await registerUser(payload);
+      setAccount(registered);
+      setLoginNotice('');
+      navigate('/user/dashboard', { replace: true });
+      return { ok: true };
     } catch (err) {
-      const message = err.message || 'Failed to add parking slot.';
-      pushNotification('error', 'Add Slot Failed', message);
-      return { ok: false, error: message };
+      return {
+        ok: false,
+        error: err.message || 'Registration failed. Please check your details.',
+      };
     }
   };
 
-  const handleRefreshDatabase = async () => {
+  const handleLogout = useCallback(async () => {
+    const wasAdmin = account?.role === 'ADMIN';
     try {
-      await refreshFromBackend();
-      setSearchQuery('');
-      setResetVersion((v) => v + 1);
-      pushNotification(
-        'info',
-        'Synced with MySQL',
-        'Latest parking slots, statistics, and history loaded from database.'
-      );
-    } catch (err) {
-      pushNotification(
-        'error',
-        'Refresh Failed',
-        err.message || 'Could not reach Spring Boot backend.'
-      );
+      await logoutAccount();
+    } catch {
+      clearAuthToken();
+    } finally {
+      setAccount(null);
+      setLoginNotice('You have been logged out securely.');
+      navigate(wasAdmin ? '/admin/login' : '/login', { replace: true });
     }
-  };
+  }, [account?.role, navigate]);
 
-  const handleFillAllSlots = async () => {
-    const sampleNames = [
-      'Karan Malhotra',
-      'Neha Kapoor',
-      'Devansh Gupta',
-      'Riya Chatterjee',
-      'Varun Nair',
-      'Tanvi Deshpande',
-      'Pranav Joshi',
-      'Shreya Menon',
-      'Omkar Patil',
-      'Zoya Khan',
-      'Harshvardhan Roy',
-      'Mitali Shah',
-      'Yashwant Rao',
-      'Simran Gill',
-    ];
-
-    const availableCount = slots.filter((s) => s.status === 'available').length;
-    if (availableCount === 0) {
-      pushNotification('error', 'Parking Full', `All ${slots.length} slots are already occupied.`);
-      return;
-    }
-
-    let added = 0;
-    let counter = 1;
-    const stamp = String(Date.now()).slice(-3);
-
-    while (added < availableCount) {
-      const plate = `MH-${stamp}-DM-${String(1000 + counter).slice(-4)}`;
-      const owner = sampleNames[(counter - 1) % sampleNames.length];
-      const vehicleType = counter % 3 === 0 ? 'Bike' : 'Car';
-      try {
-        await allocateParkingSlot({ ownerName: owner, vehicleNumber: plate, vehicleType });
-        added += 1;
-        counter += 1;
-      } catch {
-        break;
+  const handleSelectAdminTab = useCallback(
+    (tabId) => {
+      if (!account || account.role !== 'ADMIN') {
+        navigate('/login', { replace: true });
+        return;
       }
+      navigate(ADMIN_TAB_TO_PATH[tabId] || '/dashboard');
+    },
+    [account, navigate]
+  );
+
+  const handleSelectUserTab = useCallback(
+    (tabId) => {
+      if (!account || account.role !== 'USER') {
+        navigate('/login', { replace: true });
+        return;
+      }
+      navigate(USER_TAB_TO_PATH[tabId] || '/user/dashboard');
+    },
+    [account, navigate]
+  );
+
+  const isPublicRoute = PUBLIC_PATHS.includes(pathname);
+  const isAdminRoute = Boolean(PATH_TO_ADMIN_TAB[pathname]);
+  const isUserRoute = Boolean(PATH_TO_USER_TAB[pathname]);
+  const isUserAttemptingAdmin = Boolean(!authLoading && account?.role === 'USER' && isAdminRoute);
+
+  let redirectTarget = null;
+  if (!authLoading) {
+    if (!account && !isPublicRoute) {
+      redirectTarget = '/login';
+    } else if (account?.role === 'ADMIN' && !isAdminRoute) {
+      redirectTarget = '/dashboard';
+    } else if (account?.role === 'USER' && !isUserRoute && !isAdminRoute) {
+      redirectTarget = '/user/dashboard';
     }
+  }
 
-    await refreshFromBackend();
-
-    if (added > 0) {
-      pushNotification(
-        'error',
-        'Lot Now at 100% Capacity',
-        `Allocated ${added} remaining slot${added === 1 ? '' : 's'} in MySQL for full-capacity testing.`
-      );
-    } else {
-      pushNotification('error', 'Parking Full', 'No available slots left to allocate.');
+  useEffect(() => {
+    if (redirectTarget) {
+      navigate(redirectTarget, { replace: true });
     }
-  };
+  }, [redirectTarget, navigate]);
 
-  const handleQuickNavigateEntry = () => {
-    if (activeTab !== 'overview' && activeTab !== 'operations') {
-      setActiveTab('operations');
-    }
-    setTimeout(() => {
-      entrySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      const ownerInput = document.getElementById('entry-owner');
-      ownerInput?.focus();
-    }, 60);
-  };
-
-  return (
-    <div className="app-shell">
-      <Sidebar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        nextFitSlot={nextFitSlot}
-        stats={stats}
-        onResetDemo={handleRefreshDatabase}
-        onFillAllSlots={handleFillAllSlots}
-        mobileOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
-      />
-
-      <div className="main-area">
-        <TopBar
-          activeTab={activeTab}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          notifications={notifications}
-          onMarkAllRead={() =>
-            setNotifications((prev) => prev.map((item) => ({ ...item, read: true })))
-          }
-          onClearNotifications={() => setNotifications([])}
-          onOpenMobileMenu={() => setMobileMenuOpen(true)}
-          onQuickNavigateEntry={handleQuickNavigateEntry}
-        />
-
-        <main className="content-container">
-          <StatsGrid stats={stats} nextFitSlot={nextFitSlot} />
-
-          {activeTab === 'overview' && (
-            <>
-              <div className="dashboard-main-grid">
-                <div className="dashboard-map-col">
-                  <ParkingMap
-                    slots={slots}
-                    nextFitSlot={nextFitSlot}
-                    searchQuery={searchQuery}
-                    onReleaseSlot={handleReleaseVehicle}
-                    compact
-                  />
-                </div>
-                <div className="dashboard-ops-col" ref={entrySectionRef}>
-                  <VehicleEntryForm
-                    key={`overview-entry-${resetVersion}`}
-                    nextFitSlot={nextFitSlot}
-                    onAllocate={handleAllocateVehicle}
-                  />
-                  <VehicleExitPanel
-                    key={`overview-exit-${resetVersion}`}
-                    slots={slots}
-                    onRelease={handleReleaseVehicle}
-                  />
-                </div>
-              </div>
-
-              <ParkingHistory
-                history={history}
-                searchQuery={searchQuery}
-                onReleaseSlot={handleReleaseVehicle}
-                limit={8}
-                onViewAll={() => setActiveTab('history')}
-              />
-            </>
-          )}
-
-          {activeTab === 'map' && (
-            <>
-              <ParkingMap
-                slots={slots}
-                nextFitSlot={nextFitSlot}
-                searchQuery={searchQuery}
-                onReleaseSlot={handleReleaseVehicle}
-              />
-              <AddSlotForm onAddSlot={handleAddSlot} />
-            </>
-          )}
-
-          {activeTab === 'operations' && (
-            <div className="operations-two-col" ref={entrySectionRef}>
-              <VehicleEntryForm
-                key={`ops-entry-${resetVersion}`}
-                nextFitSlot={nextFitSlot}
-                onAllocate={handleAllocateVehicle}
-              />
-              <VehicleExitPanel
-                key={`ops-exit-${resetVersion}`}
-                slots={slots}
-                onRelease={handleReleaseVehicle}
-              />
-            </div>
-          )}
-
-          {activeTab === 'history' && (
-            <ParkingHistory
-              history={history}
-              searchQuery={searchQuery}
-              onReleaseSlot={handleReleaseVehicle}
-            />
-          )}
-        </main>
+  if (authLoading) {
+    return (
+      <div className="auth-loading-screen" role="status" aria-live="polite">
+        <div className="auth-loading-card">
+          <div className="brand-icon auth-loading-icon">
+            <ParkingSquare size={24} />
+          </div>
+          <h2>Smart Parking Slot Allocation System</h2>
+          <p>Verifying authentication session...</p>
+        </div>
       </div>
+    );
+  }
 
-      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
-    </div>
+  if (redirectTarget) {
+    return null;
+  }
+
+  if (!account && pathname === '/register') {
+    return (
+      <RegisterPage
+        onRegister={handleRegister}
+        onNavigateLogin={() => {
+          setLoginNotice('');
+          navigate('/login');
+        }}
+      />
+    );
+  }
+
+  if (!account && pathname === '/forgot-password') {
+    return (
+      <ForgotPasswordPage
+        onNavigateLogin={() => {
+          setLoginNotice('');
+          navigate('/login');
+        }}
+        onResetSuccess={(message) => {
+          setLoginNotice(message);
+          navigate('/login');
+        }}
+      />
+    );
+  }
+
+  if (!account && pathname === '/admin/login') {
+    return (
+      <AdminLoginPage
+        onLogin={handleLogin}
+        onNavigateUserLogin={() => {
+          setLoginNotice('');
+          navigate('/login');
+        }}
+        initialNotice={loginNotice}
+      />
+    );
+  }
+
+  if (!account && pathname === '/login') {
+    return (
+      <LoginPage
+        onLogin={handleLogin}
+        onNavigateRegister={() => {
+          setLoginNotice('');
+          navigate('/register');
+        }}
+        onNavigateForgotPassword={() => {
+          setLoginNotice('');
+          navigate('/forgot-password');
+        }}
+        onNavigateAdminLogin={() => {
+          setLoginNotice('');
+          navigate('/admin/login');
+        }}
+        initialNotice={loginNotice}
+      />
+    );
+  }
+
+  if (isUserAttemptingAdmin) {
+    return (
+      <AccessDeniedPage
+        role={account.role}
+        onGoHome={() => navigate('/user/dashboard', { replace: true })}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  if (account?.role === 'ADMIN') {
+    const activeAdminTab = PATH_TO_ADMIN_TAB[pathname] || 'overview';
+    return (
+      <ProtectedRoute
+        user={account}
+        authLoading={authLoading}
+        allowedRoles={['ADMIN']}
+        onUnauthorized={() => navigate('/login', { replace: true })}
+        onForbidden={(role) => navigate(getHomePathForRole(role), { replace: true })}
+      >
+        <ParkingDashboard
+          admin={account}
+          activeTab={activeAdminTab}
+          onSelectTab={handleSelectAdminTab}
+          onLogout={handleLogout}
+        />
+      </ProtectedRoute>
+    );
+  }
+
+  const activeUserTab = PATH_TO_USER_TAB[pathname] || 'book';
+  return (
+    <ProtectedRoute
+      user={account}
+      authLoading={authLoading}
+      allowedRoles={['USER']}
+      onUnauthorized={() => navigate('/login', { replace: true })}
+      onForbidden={(role) => navigate(getHomePathForRole(role), { replace: true })}
+    >
+      <UserDashboard
+        user={account}
+        activeTab={activeUserTab}
+        onSelectTab={handleSelectUserTab}
+        onUserUpdated={(updated) => setAccount((prev) => ({ ...prev, ...updated }))}
+        onLogout={handleLogout}
+      />
+    </ProtectedRoute>
   );
 }

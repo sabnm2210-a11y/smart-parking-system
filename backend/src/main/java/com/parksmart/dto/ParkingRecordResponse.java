@@ -15,6 +15,8 @@ public class ParkingRecordResponse {
     private LocalDateTime entryTime;
     private LocalDateTime exitTime;
     private String parkingStatus;
+    private Long userId;
+    private String userEmail;
 
     public Long getRecordId() {
         return recordId;
@@ -102,5 +104,21 @@ public class ParkingRecordResponse {
 
     public void setParkingStatus(String parkingStatus) {
         this.parkingStatus = parkingStatus;
+    }
+
+    public Long getUserId() {
+        return userId;
+    }
+
+    public void setUserId(Long userId) {
+        this.userId = userId;
+    }
+
+    public String getUserEmail() {
+        return userEmail;
+    }
+
+    public void setUserEmail(String userEmail) {
+        this.userEmail = userEmail;
     }
 }

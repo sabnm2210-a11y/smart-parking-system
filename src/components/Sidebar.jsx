@@ -9,6 +9,9 @@ import {
   Layers,
   Cpu,
   X,
+  LogOut,
+  ShieldCheck,
+  Users,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -16,6 +19,7 @@ const NAV_ITEMS = [
   { id: 'map', label: 'Parking Map', icon: Grid3X3 },
   { id: 'operations', label: 'Entry & Exit', icon: ArrowLeftRight },
   { id: 'history', label: 'Parking History', icon: History },
+  { id: 'users', label: 'Registered Users', icon: Users },
 ];
 
 export default function Sidebar({
@@ -25,6 +29,8 @@ export default function Sidebar({
   stats,
   onResetDemo,
   onFillAllSlots,
+  onLogout,
+  admin,
   mobileOpen,
   onCloseMobile,
 }) {
@@ -115,7 +121,16 @@ export default function Sidebar({
             <RotateCcw size={15} />
             <span>Refresh from MySQL</span>
           </button>
+          <button
+            type="button"
+            className="sidebar-action-btn sidebar-action-btn--danger"
+            onClick={onLogout}
+          >
+            <LogOut size={15} />
+            <span>Logout ({admin?.name || 'Admin'})</span>
+          </button>
           <div className="sidebar-meta">
+            <ShieldCheck size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
             Connected to <code>Spring Boot + MySQL</code>
           </div>
         </div>

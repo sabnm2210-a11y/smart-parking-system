@@ -9,6 +9,8 @@ import {
   Clock,
   User,
   Hash,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import { formatDateTime, formatDuration } from '../utils/parkingAlgorithm';
 
@@ -23,11 +25,18 @@ export default function ParkingMap({
   nextFitSlot,
   searchQuery,
   onReleaseSlot,
+  onUpdateSlot = null,
+  onDeleteSlot = null,
   compact = false,
 }) {
   const [statusFilter, setStatusFilter] = useState('all');
   const [zoneFilter, setZoneFilter] = useState('All Zones');
   const [selectedSlotId, setSelectedSlotId] = useState(null);
+  const [editingSlot, setEditingSlot] = useState(false);
+  const [editSlotNumber, setEditSlotNumber] = useState('');
+  const [editZone, setEditZone] = useState('');
+  const [editSlotType, setEditSlotType] = useState('ANY');
+  const [slotActionBusy, setSlotActionBusy] = useState(false);
 
   const availableZones = Array.from(new Set(slots.map((s) => s.zone).filter(Boolean)));
   const zoneTabs = ['All Zones', ...(availableZones.length ? availableZones : ['Zone A', 'Zone B', 'Zone C'])];
@@ -66,6 +75,47 @@ export default function ParkingMap({
     if (!slot?.vehicle) return;
     onReleaseSlot(slot.vehicle.vehicleNumber);
     setSelectedSlotId(null);
+    setEditingSlot(false);
+  };
+
+  const openEditSlot = (slot) => {
+    setEditSlotNumber(slot.id);
+    setEditZone(slot.zone);
+    setEditSlotType(slot.slotType || 'ANY');
+    setEditingSlot(true);
+  };
+
+  const handleSaveSlotEdit = async (e) => {
+    e.preventDefault();
+    if (!selectedSlot || !onUpdateSlot || slotActionBusy) return;
+    setSlotActionBusy(true);
+    try {
+      const res = await onUpdateSlot(selectedSlot.dbId, {
+        slotNumber: editSlotNumber.trim().toUpperCase(),
+        zone: editZone.trim(),
+        slotType: editSlotType,
+      });
+      if (res?.ok) {
+        setSelectedSlotId(res.slot.id);
+        setEditingSlot(false);
+      }
+    } finally {
+      setSlotActionBusy(false);
+    }
+  };
+
+  const handleDeleteSlotClick = async (slot) => {
+    if (!onDeleteSlot || slotActionBusy) return;
+    setSlotActionBusy(true);
+    try {
+      const res = await onDeleteSlot(slot.dbId, slot.id);
+      if (res?.ok) {
+        setSelectedSlotId(null);
+        setEditingSlot(false);
+      }
+    } finally {
+      setSlotActionBusy(false);
+    }
   };
 
   return (
@@ -148,7 +198,10 @@ export default function ParkingMap({
                     <button
                       key={slot.id}
                       type="button"
-                      onClick={() => setSelectedSlotId(slot.id)}
+                      onClick={() => {
+                        setSelectedSlotId(slot.id);
+                        setEditingSlot(false);
+                      }}
                       className={[
                         'slot-tile',
                         isOccupied ? 'slot-tile--occupied' : 'slot-tile--available',
@@ -276,7 +329,83 @@ export default function ParkingMap({
                   ? `First-Fit will fill ${nextFitSlot.slot.id} before reaching ${selectedSlot.id}.`
                   : ''}
               </p>
+              {(onUpdateSlot || onDeleteSlot) && !editingSlot && (
+                <div className="slot-inspector-actions">
+                  {onUpdateSlot && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => openEditSlot(selectedSlot)}
+                    >
+                      <Pencil size={14} />
+                      <span>Edit Slot</span>
+                    </button>
+                  )}
+                  {onDeleteSlot && (
+                    <button
+                      type="button"
+                      className="btn btn-outline-danger btn-sm"
+                      onClick={() => handleDeleteSlotClick(selectedSlot)}
+                      disabled={slotActionBusy}
+                    >
+                      <Trash2 size={14} />
+                      <span>Delete Slot</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
+          )}
+
+          {editingSlot && onUpdateSlot && (
+            <form className="slot-edit-form" onSubmit={handleSaveSlotEdit}>
+              <div className="form-field">
+                <label htmlFor="edit-slot-number">Slot Number</label>
+                <input
+                  id="edit-slot-number"
+                  type="text"
+                  className="input-uppercase"
+                  value={editSlotNumber}
+                  onChange={(e) => setEditSlotNumber(e.target.value.toUpperCase())}
+                  required
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="edit-slot-zone">Zone</label>
+                <input
+                  id="edit-slot-zone"
+                  type="text"
+                  value={editZone}
+                  onChange={(e) => setEditZone(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="edit-slot-type">Type</label>
+                <select
+                  id="edit-slot-type"
+                  value={editSlotType}
+                  onChange={(e) => setEditSlotType(e.target.value)}
+                >
+                  <option value="ANY">Any</option>
+                  <option value="CAR">Car</option>
+                  <option value="BIKE">Bike</option>
+                </select>
+              </div>
+              <div className="slot-edit-buttons">
+                <button type="submit" className="btn btn-primary btn-sm" disabled={slotActionBusy}>
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setEditingSlot(false)}
+                  disabled={slotActionBusy}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
           )}
         </div>
       )}
